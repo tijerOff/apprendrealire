@@ -367,7 +367,7 @@ const RAW = `
 a-mi pa-pa la-ma mo-to vé-lo ki-lo ju-do so-fa tu-tu ti-pi bé-bé ca-fé do-do co-co ka-ki
 é-té é-pi é-mu é-lu pa-pi jo-li po-li ra-vi fi-ni mi-di pu-ma zé-bu mé-mé pé-pé vé-to lo-to
 mo-ka mi-ni ba-ba u-ni sa-lé do-ré vo-lé ta-pé ti-ré ma-ri pa-ri vi-dé pâ-té bâ-ti râ-pé zé-ro
-dé-fi é-cu lu vu bu nu dé né ma ta sa la le de je me ne te va ô
+dé-fi é-cu a-ra pu-ni mû-ri ta-ri fa-né dî-né vé-cu ju-ré da-da bo-bo ra-té bé-ni fi-lé pi-lé lu vu bu nu dé né ma ta sa la le de je me ne te va ô
 do-mi-no la-va-bo nu-mé-ro ki-mo-no sa-la-mi sa-fa-ri ca-na-pé pé-da-lo ma-ca-ro-ni ka-ra-té
 ju-do-ka o-pé-ra ko-a-la pi-a-no ra-di-o ca-mé-ra li-mi-té dé-mo-dé ra-mo-né a-bî-mé a-ni-mé
 sa-me-di vé-ri-té
@@ -690,23 +690,45 @@ function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
+/* Mémoire des mots déjà vus, gardée sur le téléphone d'une séance à l'autre.
+   On tire toujours parmi les mots qui ne sont pas sortis depuis le plus longtemps. */
+const SEEN_KEY = "lire-vus-v1";
+let seen = {}, tick = 0;
+try {
+  const r = JSON.parse(localStorage.getItem(SEEN_KEY) || "null");
+  if (r && r.seen) { seen = r.seen; tick = r.tick || 0; }
+} catch (e) {}
+const age = key => (key in seen ? seen[key] : -1);
+function itemKey(item) { return (item.kind === "mot" ? "" : item.kind[0] + ":") + item.w.markup; }
+function markSeen(item) {
+  seen[itemKey(item)] = ++tick;
+  const keys = Object.keys(seen);
+  if (keys.length > 3000) keys.sort((a, b) => seen[a] - seen[b]).slice(0, keys.length - 2500).forEach(k => delete seen[k]);
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ seen, tick })); } catch (e) {}
+}
+function pickFresh(items) {
+  // mélange puis tri stable : les jamais vus d'abord, puis les plus anciens
+  const sorted = shuffle(items.slice()).sort((a, b) => age(itemKey(a)) - age(itemKey(b)));
+  const k = Math.max(1, Math.ceil(sorted.length * 0.1));
+  return sorted[Math.floor(Math.random() * k)];
+}
 function drawReal() {
-  if (!bag.length) {
-    const p = pool();
-    if (!p.length) return null;
-    bag = shuffle(p.slice());
-    const last = history[history.length - 1];
-    if (bag.length > 1 && last && bag[bag.length - 1].markup === last.markup) bag.unshift(bag.pop());
-  }
-  return bag.pop();
+  const p = pool();
+  if (!p.length) return null;
+  return pickFresh(p.map(w => ({ w, kind: "mot" })));
+}
+function fresh(make, n) {
+  const c = [];
+  for (let i = 0; i < n; i++) c.push(make());
+  return pickFresh(c);
 }
 function draw() {
   const m = state.mode;
-  if (m === "fusion" || m === "syll") return makeFusion(state);
-  if (m === "inv") return { w: makeInvented(state), kind: "inv" };
-  if (m === "mix" && Math.random() < 0.35) return { w: makeInvented(state), kind: "inv" };
-  const w = drawReal();
-  return w ? { w, kind: "mot" } : null;
+  if (m === "fusion" || m === "syll") return fresh(() => makeFusion(state), 15);
+  const inv = () => fresh(() => ({ w: makeInvented(state), kind: "inv" }), 8);
+  if (m === "inv") return inv();
+  if (m === "mix" && Math.random() < 0.35) return inv();
+  return drawReal();
 }
 
 /* ------------------------------------------------------------------
@@ -843,6 +865,7 @@ function next() {
   const item = draw();
   if (item) {
     history.push(item);
+    markSeen(item);
     if (history.length > 200) history.shift();
     if (history.length > 1) { readCount++; updateCount(); }
     show(history.length - 1);
